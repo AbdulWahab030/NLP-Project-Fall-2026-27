@@ -1,0 +1,2 @@
+model,comparison,n_paired,acc_zero,acc_intervention,delta,zero_right_int_wrong,zero_wrong_int_right,p_mcnemar
+qwen/qwen3.8-27b,rur zero vs rur transliterate-joint-groq-large,50,0.72,0.76,0.040000000000000036,1,3,0.625

@@ -1,0 +1,11 @@
+datasets
+pandas
+matplotlib
+requests
+sacrebleu      # chrF translation-quality metric
+# Local models, NLLB translation and tokenizer stats (preinstalled on Kaggle/Colab):
+torch
+transformers
+accelerate
+sentencepiece
+bitsandbytes   # 4-bit loading for 7-9B models on a T4

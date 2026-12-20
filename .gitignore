@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# Generated (shared via Drive, not git): large or re-creatable
+cache/
+data/
+
+# Secrets: never commit API keys
+.env
+*.key

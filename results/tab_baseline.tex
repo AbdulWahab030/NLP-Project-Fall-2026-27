@@ -1,0 +1,17 @@
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Model & Input & Acc.\ (95\% CI) & Gap (pp) & Above chance \\
+\midrule
+Qwen2.5-3B & English & 88.3 (84.5--92.0) & -- & 84.4 \\
+ & Urdu script & 49.3 (43.6--55.0) & 39.0 & 32.4 \\
+ & Roman Urdu & 35.7 (30.2--41.1) & 52.7 & 14.2 \\
+\addlinespace[2pt]
+Qwen2.5-7B & English & 95.0 (92.5--97.3) & -- & 93.3 \\
+ & Urdu script & 65.0 (59.8--70.1) & 30.0 & 53.3 \\
+ & Roman Urdu & 45.3 (39.8--50.8) & 49.7 & 27.1 \\
+\addlinespace[2pt]
+Qwen3.8-27B & English & 98.0 (96.3--99.3) & -- & 97.3 \\
+ & Urdu script & 88.0 (84.2--91.3) & 10.0 & 84.0 \\
+ & Roman Urdu & \multicolumn{3}{c}{50 questions only, see Table~\ref{tab:m50}} \\
+\bottomrule
+\end{tabular}

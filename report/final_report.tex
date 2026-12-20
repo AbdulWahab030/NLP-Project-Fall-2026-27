@@ -1,0 +1,354 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+% Project repository
+\newcommand{\repo}{\url{https://github.com/AbdulWahab030/NLP-Project-Fall-2026-27}}
+
+\begin{document}
+
+\title{Same Content, Different Script: Diagnosing the\\Roman Urdu Comprehension Gap in Large Language Models}
+
+\author{\IEEEauthorblockN{Najiullah Qureshi, Abdullah Faisal, Abdul Wahab Butt, Huzaifa Iqbal}
+\IEEEauthorblockA{CS 5316 NLP: Theory and Applications, Group 9\\
+Lahore University of Management Sciences}}
+
+\maketitle
+
+% ===========================================================================
+\begin{abstract}
+Large language models (LLMs) understand Urdu worse than English, but prior work measures this only for
+native-script Urdu. Most Pakistanis, however, type Urdu in the Latin alphabet (Roman Urdu). We use the
+parallel Belebele reading-comprehension benchmark, where identical questions appear in English, Urdu
+script and Roman Urdu, to isolate the effect of language and script. We evaluate three Qwen models
+(3B, 7B, 27B), test inference-time interventions (translation, transliteration, few-shot prompting), and
+probe robustness to spelling variation. Every model is significantly worse in Urdu script than in English,
+and worse still in Roman Urdu. On the 50 questions evaluated for all models, the Roman Urdu gap to English
+barely changes from 3B to 7B (54$\rightarrow$52 points). At 27B it halves (26 points) but remains about twice the
+Urdu-script gap (14 points). Diagnostics on the saved predictions show that the 3B model answers Roman Urdu
+only 14.2\% above chance and falls back on a positional letter bias, and that most Roman Urdu errors do not
+occur in Urdu script. A dedicated translator (NLLB) helps Urdu script (+5.0 points). Rewriting Roman Urdu
+with the weak 7B model hurts ($-$7.3 for translation, $-$5.3 for transliteration). Item-level
+transliteration by the 27B model points upward (+4.0) but is not significant at $n=50$. No intervention is
+significant after correction, and the robustness test is limited by a floor effect.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+Roman Urdu, Urdu written in the Latin alphabet, is the dominant way Urdu is typed in messaging and social
+media in Pakistan. It has no standard spelling (\textit{hai/hay/he}, \textit{kya/kia}) and is scarce in
+curated pretraining data. If LLMs understand it poorly, Urdu speakers get worse assistance in the form they
+use most.
+
+\textbf{Related work.} Dey et al.~\cite{dey} evaluate GPT-4, Llama~2 and Gemini on natural language
+inference and topic classification in Bangla, Hindi and Urdu, and find that English prompts consistently
+work best. Their evaluation covers native scripts only and zero-shot prompting only. Their only intervention
+translates the prompt \emph{instructions}, not the input. Broader multilingual evaluations reach the same
+conclusion: generative models lag substantially on lower-resource languages~\cite{mega}. Two lines of work
+suggest remedies. Translating the input into English (``translate-test''), even by the model itself, can
+recover part of the gap~\cite{selftranslate}. Romanization can act as a bridge for languages in non-Latin
+scripts, partly because romanized text is tokenized more efficiently~\cite{romansetu}. Tokenizers are known
+to charge some languages several times more tokens than English for the same content~\cite{tokenfair}.
+Belebele~\cite{belebele} makes a controlled comparison possible: its multiple-choice questions are fully
+parallel across 122 language variants, including Roman Urdu. Its authors report lower scores for romanized
+variants but do not investigate why or test fixes.
+
+\textbf{Research questions.} We ask how large the Roman Urdu gap is, why it exists, and whether cheap
+inference-time interventions close it. We proposed three hypotheses:
+\textbf{H1}, accuracy follows English $>$ Urdu script $>$ Roman Urdu, and scaling narrows but does not close
+the gap;
+\textbf{H2}, translating the input to English recovers more of the gap than transliterating Roman Urdu to Urdu
+script, so the bottleneck is language rather than script;
+\textbf{H3}, spelling noise hurts Roman Urdu more than informality hurts English at matched noise levels.
+
+\textbf{Contributions.}
+\begin{enumerate}
+  \item A controlled comparison of three model sizes on identical items in three scripts.
+  \item Input-level interventions (translation, field- and item-level transliteration) that separate
+        language from script.
+  \item Few-shot prompting, a limitation Dey et al.\ name themselves.
+  \item A noise test that accounts for the \emph{realized} share of changed words.
+  \item Prediction-level diagnostics (above-chance accuracy, letter bias, error overlap) that explain what
+        models do when they fail.
+\end{enumerate}
+Code, notebooks and all predictions are available at \repo.
+
+% ===========================================================================
+\section{Methodology}
+
+\subsection{Data and evaluation protocol}
+We use the \texttt{eng\_Latn}, \texttt{urd\_Arab} and \texttt{urd\_Latn} configurations of
+Belebele~\cite{belebele}: 900 four-option questions over 488 FLORES-200 passages, aligned across languages
+by question ID. Ten passages (19 questions) are held out as a few-shot pool. From the remaining items we
+draw one fixed, seeded (seed 42) subset of 300 questions, which every run uses, so all comparisons are
+paired. Each prompt contains the passage, question and four options under a fixed \emph{English}
+instruction to reply with one letter, so only the content language varies. Decoding is greedy. A rule-based
+parser extracts the letter, and unparseable replies count as wrong.
+
+\subsection{Models and baselines}
+We compare zero-shot performance across three sizes:
+\begin{itemize}
+  \item \textbf{Qwen2.5-3B-Instruct and Qwen2.5-7B-Instruct}~\cite{qwen25}, run on free T4 GPUs. The 7B
+        model runs in 4-bit.
+  \item \textbf{Qwen3.8-27B}, from the Qwen3 family~\cite{qwen3}, served by the Groq API. It replaced the
+        planned Llama-3.3-70B, which Groq withdrew.
+\end{itemize}
+Because of Groq's free-tier token limits, the 27B model's Roman Urdu runs use the first 50 questions (by
+question ID) of the fixed subset. These are all Wikibooks passages, so every comparison involving them is
+computed on exactly those 50 questions. The English score is each model's ceiling, and random guessing
+(25\%) is the floor.
+
+\subsection{Proposed approach: diagnostic interventions}
+Our approach treats the gap as something to \emph{explain}. Each intervention changes exactly one factor
+relative to the same model's zero-shot run on the same items:
+\begin{itemize}
+  \item \textbf{Translate-test (Urdu script).} Passage, question and options are translated to English with
+        NLLB-200 (distilled 600M)~\cite{nllb}, sentence by sentence.
+  \item \textbf{Translate-test (Roman Urdu).} NLLB has no Roman Urdu, so Qwen2.5-7B translates each
+        \emph{field} (passage, question, each option) separately into English~\cite{selftranslate}.
+  \item \textbf{Transliterate-test.} Roman Urdu is converted to Urdu script without translating, either
+        field by field (Qwen2.5-7B) or \emph{item-level} (Qwen3.8-27B). The item-level version rewrites
+        passage, question and options in one call, returned as JSON, so that the same word is written the
+        same way throughout. If transliteration recovered as much as translation, script would be the
+        bottleneck.
+  \item \textbf{Few-shot.} 1, 3 or 5 solved Roman Urdu examples from the held-out pool, one per passage.
+  \item \textbf{Robustness.} Seeded rule-based perturbations at rates 0.1/0.3/0.5. Roman Urdu receives real
+        spelling variants (\textit{hai}$\rightarrow$\textit{hay}, \textit{nahi}$\rightarrow$\textit{nhi}) or vowel
+        changes. English receives text-speak (\textit{because}$\rightarrow$\textit{bc}) as an informality control.
+        Names and numbers are left unchanged, and we log the share of passage words actually changed.
+\end{itemize}
+All transformed inputs are cached so that every model sees identical text.
+
+\subsection{Diagnostics and statistics}
+\begin{itemize}
+  \item \textbf{Accuracy and confidence.} Accuracy with 95\% bootstrap intervals (1,000 resamples of whole
+        passages); the gap to English; and \emph{above-chance accuracy} $(a-0.25)/0.75$, the share of
+        questions answered beyond guessing.
+  \item \textbf{Paired tests.} Paired differences use the exact McNemar test~\cite{mcnemar}, with Holm
+        correction~\cite{holm} within each model's family of tests.
+  \item \textbf{What failures look like.} A $\chi^2$ test of predicted against gold letters (positional
+        bias); agreement with the English answer; error overlap between scripts; and
+        right$\rightarrow$wrong / wrong$\rightarrow$right flips per intervention.
+\end{itemize}
+
+% ===========================================================================
+\section{Results and Discussion}
+
+\begin{table}[t]
+\centering
+\caption{Zero-shot accuracy (\%) on the 300-question subset, gap to English (pp), and above-chance accuracy
+$(a-0.25)/0.75$ (\%). All gaps: McNemar $p_{\mathrm{Holm}}<10^{-6}$.}
+\label{tab:baseline}
+\small
+\resizebox{\columnwidth}{!}{\input{tab_baseline.tex}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_matched50.png}
+\caption{Zero-shot accuracy of all three models on the same 50 questions (the 27B Roman Urdu set, all
+Wikibooks passages), with 95\% passage-bootstrap intervals.}
+\label{fig:m50}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Zero-shot accuracy (\%) and gaps to English (pp) on the same 50 questions for every model.}
+\label{tab:m50}
+\small
+\resizebox{\columnwidth}{!}{\input{tab_matched50.tex}}
+\end{table}
+
+\subsection{H1: the gap exists, and Roman Urdu lags at every size}
+Table~\ref{tab:baseline} confirms the ordering English $>$ Urdu script $>$ Roman Urdu for both models
+evaluated on all 300 questions, and every gap is significant ($p_{\mathrm{Holm}}<10^{-6}$).
+
+\textbf{Urdu script.} The gap shrinks steadily with scale: 39.0, 30.0 and 10.0 points for 3B, 7B and 27B.
+
+\textbf{Roman Urdu.} From 3B to 7B the gap barely moves (52.7$\rightarrow$49.7 points). In above-chance terms,
+the 3B model understands only 14.2\% of Roman Urdu questions beyond guessing, and the 7B model 27.1\%.
+
+\textbf{The 27B model, on matched questions.} Table~\ref{tab:m50} and Fig.~\ref{fig:m50} compare all three
+models on the same 50 questions:
+\begin{itemize}
+  \item The Roman Urdu gap is 54, 52 and 26 points. Scaling to 27B halves it, but it remains about twice the
+        Urdu-script gap (14 points).
+  \item The 27B model reaches 72.0\% in Roman Urdu (95\% CI 58.7--84.0), against 98.0\% in English
+        (13 questions lost, none gained; $p<.001$) and 84.0\% in Urdu script. The Urdu-script difference
+        (9 vs.\ 3 questions) is not significant at this sample size ($p=.146$).
+\end{itemize}
+
+H1 is therefore supported. Small-to-medium scaling does almost nothing for Roman Urdu, and the largest model
+helps but still leaves Roman Urdu clearly behind Urdu script. These 50 questions are harder than average:
+the 3B model scores 42\% in Urdu script on them against 49.3\% overall. The 27B model is also served under a
+different setup, so the size trend is indicative rather than causal.
+
+Models also understand content inconsistently across scripts. The 3B and 7B models give the same answer in
+all three versions of a question only 25.7\% and 35.0\% of the time (300 questions), and the 27B model
+66.0\% (50 questions).
+
+\begin{table}[t]
+\centering
+\caption{What failures look like (zero-shot). Top letter: most frequent prediction (gold top is C, 27.3\%).
+Bias $p$: $\chi^2$ test of predicted vs.\ gold letter distribution.}
+\label{tab:diag}
+\small
+\resizebox{\columnwidth}{!}{\input{tab_diagnostics.tex}}
+\end{table}
+
+\subsection{Why Roman Urdu fails: guessing, and errors of its own}
+Table~\ref{tab:diag} shows two signatures of non-comprehension.
+
+\textbf{Positional bias.} Where the 3B model understands least, it falls back on a letter bias. In Roman
+Urdu it predicts A or B for 67.3\% of questions, although only 45.7\% of gold answers are A or B
+($p<10^{-12}$). Urdu script shows a weaker version ($p<10^{-3}$). The 7B and 27B models show no
+significant bias.
+
+\textbf{Error overlap.} Roman Urdu errors are mostly not Urdu-script errors:
+\begin{itemize}
+  \item 7B: 93 of its 164 Roman Urdu errors occur on questions it answers correctly in Urdu script, while
+        only 34 errors are specific to Urdu script.
+  \item 3B: the same asymmetry, 75 vs.\ 34.
+  \item 27B (50 questions): 9 vs.\ 3.
+\end{itemize}
+Roman Urdu thus adds failures beyond the language itself. A plausible reading is that unstandardized,
+pretraining-scarce romanized Urdu is harder to map onto the model's internal representation of Urdu.
+Tokenization does not explain this by itself: Urdu script is the costlier input for the 27B model's
+tokenizer (about 1.6$\times$ as many prompt tokens as English, measured on 10 items), yet Urdu script
+outperforms Roman Urdu.
+
+\begin{table}[t]
+\centering
+\caption{Interventions vs.\ the same model's zero-shot run on the same questions (\%). R$\to$W / W$\to$R:
+questions flipped right-to-wrong / wrong-to-right. $p$: exact McNemar, Holm-corrected.
+$^\dagger$27B: 50 questions, single test (uncorrected).}
+\label{tab:int}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{\input{tab_interventions.tex}}
+\end{table}
+
+\subsection{H2: the translator must be stronger than the reader}
+Table~\ref{tab:int} reports the interventions.
+
+\textbf{Urdu script.} NLLB, a dedicated translation model, raises the 7B model from 65.0\% to 70.0\%,
+recovering 16.7\% of the gap with more questions gained than lost (55 vs.\ 40).
+
+\textbf{Roman Urdu with the 7B model.} Field-level rewriting by Qwen2.5-7B \emph{lowers} accuracy: to 38.0\%
+with translation ($-$7.3 points) and to 40.0\% with transliteration ($-$5.3). Both lose more questions than
+they gain. The rewritten inputs are unstable: the predicted letter changes on 60.7\% and 52.3\% of
+questions, against 39.0\% for NLLB. A translator that misreads Roman Urdu cannot produce faithful text, and
+translating fields separately lets the wording of passage and options drift apart.
+
+\textbf{Roman Urdu with the 27B model.} The 27B model's item-level self-transliteration moves in the
+\emph{opposite} direction: 72.0\%$\rightarrow$76.0\% (3 questions gained, 1 lost; $p=.625$). It fixes 3 of
+the 9 questions the model gets wrong only in Roman Urdu, so it recovers a third of the 12-point Roman Urdu vs.\
+Urdu-script difference. The conversion was incomplete: 6 of the 50 questions came back wholly or partly in
+Roman script (28 of 300 fields). All 6 were answered correctly either way, so the gain comes from the 44
+converted questions (68.2\%$\rightarrow$72.7\%).
+
+\textbf{Verdict on H2.} No intervention is significant after correction. The pattern is nevertheless
+consistent: rewriting helps when the rewriter understands the source (NLLB on Urdu script, the 27B model on
+Roman Urdu) and hurts when it does not (the 7B model). We could not test the key comparison of H2, Roman Urdu
+translation vs.\ transliteration by the same strong model, within the free API budget. H2 is therefore
+\emph{not confirmed}. The 27B result suggests that part of the remaining Roman Urdu-specific gap is a script
+problem that a capable model can partly repair.
+
+\subsection{Few-shot prompting}
+For the 3B model, Roman Urdu accuracy rises monotonically with the number of examples: 35.7\% zero-shot,
+then 36.3\%, 37.7\% and 40.0\% with 1, 3 and 5. With five examples it gains 37 questions and loses 24, which
+is consistent but small and not significant ($p_{\mathrm{Holm}}=.990$). A 27B 3-shot Urdu-script run
+stopped at 24 questions (API cap) and is excluded.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_noise.png}
+\caption{Robustness (Qwen2.5-3B, 300 questions): accuracy change vs.\ zero-shot against the share of passage
+words actually changed. The dashed line marks where Roman Urdu would reach chance.}
+\label{fig:noise}
+\end{figure}
+
+\subsection{H3: robustness is limited by a floor effect}
+Fig.~\ref{fig:noise} plots accuracy against the \emph{realized} share of changed words. The same nominal
+rates change 8.8/26.2/44.8\% of Roman Urdu words but only 6.2/18.2/29.4\% of English words, so comparing by
+nominal rate would be unfair.
+
+\textbf{English.} Informal text costs the 3B model 0.3, 1.7 and 5.0 points. The 5-point drop is significant
+before correction ($p=.011$) but not after ($p_{\mathrm{Holm}}=.096$).
+
+\textbf{Roman Urdu.} Accuracy barely moves ($-$2.3, $-$1.0, $-$1.7 points, all non-significant), even at
+44.8\% changed words. This is the opposite of H3. However, the 3B model is only 10.7 points above chance in
+Roman Urdu, so it has little comprehension left to lose. Noise reshuffles its answers (37.3\% change at rate
+0.5) without changing its accuracy, as expected for a model that is mostly guessing. H3 is therefore
+\emph{untestable} on this model rather than refuted.
+
+\subsection{Limitations}
+\begin{itemize}
+  \item \textbf{Sample size.} 300 Belebele questions, and only 50 (all Wikibooks) for the 27B Roman Urdu
+        runs. Intervals at $n=50$ are about $\pm$13 points.
+  \item \textbf{Romanization.} Belebele's Roman Urdu uses one consistent romanization, unlike real user text.
+  \item \textbf{The 27B model.} It differs in family and serving setup, and it transliterated its own input.
+  \item \textbf{Runs not carried out.} Because of compute and time limits, the final GPU runs (Hindi
+        controls, item-level interventions and matched noise on Qwen2.5-3B/7B) were not done. Results for
+        those models come from the original experiments.
+  \item \textbf{Not measured.} Translation quality was not measured directly, and no manual error analysis
+        was completed.
+\end{itemize}
+
+% ===========================================================================
+\section{Conclusion}
+On identical reading-comprehension questions, LLMs understand Urdu script worse than English and Roman Urdu
+worse still.
+\begin{itemize}
+  \item \textbf{Scale.} Small-to-medium scaling barely narrows the Roman Urdu gap. A 27B model halves it,
+        yet Roman Urdu still trails Urdu script.
+  \item \textbf{Failure behaviour.} When small models fail in Roman Urdu they fall back on positional
+        guessing, and many of their Roman Urdu errors do not occur in Urdu script.
+  \item \textbf{Rewriting the input.} It helps only when the rewriter understands the source: NLLB for Urdu
+        script, and (as a trend) a 27B model transliterating Roman Urdu item by item. A weak 7B model
+        rewriting its own Roman Urdu input makes things worse.
+\end{itemize}
+For practitioners, Roman Urdu should not be assumed to ``come for free'' with scale. A strong translator or
+transliterator in front of the model is the promising route.
+
+\textbf{Future work.} Several next steps are already implemented in the repository:
+\begin{itemize}
+  \item a pivot route (Roman Urdu $\rightarrow$ Urdu script $\rightarrow$ NLLB);
+  \item item-level translation;
+  \item chrF translation quality against Belebele's English references;
+  \item Hindi and romanized-Hindi controls;
+  \item tokenizer-fertility analysis.
+\end{itemize}
+Remaining experiments are the full 300-question 27B runs, robustness on a stronger model, and human error
+analysis.
+
+% ===========================================================================
+\begin{thebibliography}{10}\small
+\bibitem{dey} K.~Dey, P.~Tarannum, M.~A.~Hasan, I.~Razzak, and U.~Naseem, ``Better to ask in English:
+Evaluation of large language models on English, low-resource and cross-lingual settings,''
+\emph{arXiv:2410.13153}, 2024.
+\bibitem{belebele} L.~Bandarkar \emph{et al.}, ``The Belebele benchmark: A parallel reading comprehension
+dataset in 122 language variants,'' in \emph{Proc. ACL}, 2024, pp.~749--775.
+\bibitem{mega} K.~Ahuja \emph{et al.}, ``MEGA: Multilingual evaluation of generative AI,'' in
+\emph{Proc. EMNLP}, 2023.
+\bibitem{selftranslate} J.~Etxaniz, G.~Azkune, A.~Soroa, O.~Lopez de Lacalle, and M.~Artetxe, ``Do
+multilingual language models think better in English?'' in \emph{Proc. NAACL}, 2024.
+\bibitem{romansetu} J.~A.~Husain \emph{et al.}, ``RomanSetu: Efficiently unlocking multilingual
+capabilities of large language models via romanization,'' in \emph{Proc. ACL}, 2024.
+\bibitem{tokenfair} A.~Petrov, E.~La Malfa, P.~H.~S.~Torr, and A.~Bibi, ``Language model tokenizers
+introduce unfairness between languages,'' in \emph{Proc. NeurIPS}, 2023.
+\bibitem{nllb} NLLB Team, ``No language left behind: Scaling human-centered machine translation,''
+\emph{arXiv:2207.04672}, 2022.
+\bibitem{qwen25} A.~Yang \emph{et al.}, ``Qwen2.5 technical report,'' \emph{arXiv:2412.15115}, 2024.
+\bibitem{qwen3} A.~Yang \emph{et al.}, ``Qwen3 technical report,'' \emph{arXiv:2505.09388}, 2025.
+\bibitem{mcnemar} Q.~McNemar, ``Note on the sampling error of the difference between correlated proportions
+or percentages,'' \emph{Psychometrika}, vol.~12, no.~2, pp.~153--157, 1947.
+\bibitem{holm} S.~Holm, ``A simple sequentially rejective multiple test procedure,'' \emph{Scandinavian
+Journal of Statistics}, vol.~6, no.~2, pp.~65--70, 1979.
+\end{thebibliography}
+
+\end{document}

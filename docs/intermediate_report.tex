@@ -1,0 +1,185 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{url}
+
+% ---------------------------------------------------------------------------
+% FILL-INS. Every red [..] in the PDF is a value to replace with your results.
+% Change the model names below to the ones you actually ran.
+\newcommand{\tbd}[1]{\textcolor{red}{[#1]}}
+\newcommand{\modelS}{Qwen2.5-3B-Instruct}
+\newcommand{\modelM}{Qwen2.5-7B-Instruct}
+\newcommand{\modelL}{Llama-3.3-70B-Instruct}
+% ---------------------------------------------------------------------------
+
+\begin{document}
+
+\title{Same Content, Different Script: Diagnosing the\\Roman Urdu Comprehension Gap in LLMs\\
+{\large CS 5316 Intermediate Report -- Group 9}}
+
+\author{\IEEEauthorblockN{Najiullah Qureshi, Abdullah Faisal, Abdul Wahab Butt, Huzaifa Iqbal}
+\IEEEauthorblockA{Lahore University of Management Sciences}}
+
+\maketitle
+
+\begin{abstract}
+Large language models (LLMs) are known to perform worse in Urdu than in English, but prior work
+evaluates only the native script and does not test why the gap exists or how to close it. Most
+Pakistanis, however, type Urdu in Roman script. We use the parallel Belebele reading-comprehension
+benchmark, in which identical questions appear in English, Urdu script and Roman Urdu, so that score
+differences isolate the effect of language and script. This report presents zero-shot baselines for
+three open LLMs (3B--70B parameters). Accuracy drops from \tbd{X}\% in English to \tbd{Y}\% in Urdu
+script and \tbd{Z}\% in Roman Urdu for the strongest model. We also describe our novelty, which is
+now implemented: input-level fixes (translation and transliteration), few-shot prompting, and
+controlled spelling-noise and informal-English perturbations. We report preliminary results for
+\tbd{which interventions}.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+Roman Urdu, Urdu written in the Latin alphabet, is the dominant way Urdu is typed online in
+Pakistan. Its spelling is unstandardized (\textit{hai/hay/he}, \textit{kya/kia}), and it is scarce in
+pretraining data. If LLMs understand it poorly, Urdu speakers receive worse AI assistance in the form
+they use most.
+
+Dey et al.~\cite{dey} evaluated GPT-4, Llama~2 and Gemini on NLI and topic classification in Bangla,
+Hindi and Urdu. They found that English consistently outperforms the other languages, and that
+translating the \emph{prompt instructions} has little effect. Their study has four limitations. It
+uses only native scripts and zero-shot prompting. It intervenes only on instructions, not on the input
+text. It attributes the gap to training data without testing that explanation. The Belebele
+authors~\cite{belebele} report lower scores on romanized languages, but they do not test fixes either.
+
+Our project asks two questions: \emph{why} is there a gap, and \emph{what closes it}? We make four
+contributions:
+(i)~a controlled comparison of English, Urdu script and Roman Urdu on identical items;
+(ii)~input-level interventions, namely translation to English and transliteration to Urdu script,
+which separate a \emph{language} bottleneck from a \emph{script} bottleneck;
+(iii)~few-shot prompting, which Dey et al.\ list as a limitation of their study;
+(iv)~a robustness test using realistic Roman Urdu spelling noise, with informal English as a control,
+which separates spelling variation from informality.
+
+% ===========================================================================
+\section{Methodology}
+
+\subsection{Data}
+Belebele~\cite{belebele} contains 900 four-option multiple-choice reading-comprehension questions
+over 488 FLORES-200 passages, fully parallel across 122 language variants. We use \texttt{eng\_Latn},
+\texttt{urd\_Arab} and \texttt{urd\_Latn}, aligned by question ID. Ten passages are held out as a
+few-shot example pool. From the remaining items we draw a fixed, seeded subset of 300 questions,
+which every condition and model uses. This allows paired comparisons and keeps the experiments within
+free compute limits.
+
+\subsection{Baselines}
+Each model receives the passage, question and four options, and is instructed to reply with a single
+letter. The instructions are always in English, so only the passage language varies (Dey et al.\
+already studied instruction language). Decoding is greedy (temperature~0). A rule-based parser
+extracts the answer letter, and unparseable replies count as incorrect. We evaluate three open
+instruction-tuned models of increasing size: \modelS{} and \modelM{} (4-bit), run locally on free Kaggle T4 GPUs, and \modelL{} via a free API tier. Random guessing (25\%) is the lower bound and the English
+score is the reference ceiling.
+
+\subsection{Proposed novelty}
+Each intervention changes exactly one factor relative to the zero-shot baseline of the same model on
+the same items.
+\begin{itemize}
+\item \textbf{Translate-test.} The Urdu-script input (passage, question and options) is translated to
+English with NLLB-200~\cite{nllb} sentence by sentence. NLLB has no Roman Urdu support, so Roman Urdu
+is translated by a fixed LLM translator (\modelM{}). The translator is held constant across all
+evaluated models.
+\item \textbf{Transliterate-test.} Roman Urdu is converted to Urdu script by an LLM instructed to change
+only the script. If translation recovers more of the gap than transliteration, the bottleneck is the
+language rather than the script.
+\item \textbf{Few-shot prompting.} 1, 3 and 5 solved examples from the held-out pool, in the test
+language, one per passage.
+\item \textbf{Spelling noise and informal-English control.} Rule-based, seeded perturbations at rates
+0.1, 0.3 and 0.5. Roman Urdu words are replaced by common variants (\textit{hai}$\rightarrow$\textit{hay})
+or vowel changes. English words receive text-speak (\textit{because}$\rightarrow$\textit{bc}) and
+vowel dropping. Capitalized words and numbers are left unchanged to preserve meaning. We log the
+share of words actually changed, so the two conditions can be compared at matched noise levels.
+\end{itemize}
+Interventions are scored by their \emph{recovery}, the fraction of the English--Urdu gap they close:
+$(\text{acc}_{\text{int}}-\text{acc}_{\text{base}})/(\text{acc}_{\text{en}}-\text{acc}_{\text{base}})$.
+
+\subsection{Evaluation}
+We report accuracy with 95\% bootstrap confidence intervals, resampling whole passages because
+questions share passages. Conditions are compared on paired items with an exact McNemar
+test~\cite{mcnemar}. We also report cross-lingual consistency (the share of questions answered
+identically in all three versions) and the parse-failure rate. All code is modular and resumable,
+and every model reply is logged for error analysis.
+
+% ===========================================================================
+\section{Results}
+
+\subsection{Baselines}
+Table~\ref{tab:baseline} and Fig.~\ref{fig:baseline} report zero-shot accuracy on the 300-question
+subset.
+
+\begin{table}[t]
+\centering
+\caption{Zero-shot accuracy (\%) on the fixed 300-question subset.}
+\label{tab:baseline}
+\IfFileExists{table_baseline.tex}{\input{table_baseline.tex}}{%
+\begin{tabular}{lccc}
+\toprule
+Model & English & Urdu script & Roman Urdu \\
+\midrule
+\modelS & \tbd{} & \tbd{} & \tbd{} \\
+\modelM & \tbd{} & \tbd{} & \tbd{} \\
+\modelL & \tbd{} & \tbd{} & \tbd{} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\IfFileExists{fig_baseline.png}{\includegraphics[width=\columnwidth]{fig_baseline.png}}{%
+\fbox{\parbox[c][3.5cm][c]{0.9\columnwidth}{\centering\tbd{fig\_baseline.png from analyze.py}}}}
+\caption{Zero-shot accuracy by model and language, with 95\% bootstrap CIs. Dashed line: chance (25\%).}
+\label{fig:baseline}
+\end{figure}
+
+\tbd{Describe what the numbers show. Suggested points:}
+(1)~Every model scores highest in English. The gap to Roman Urdu is \tbd{a--b} points and the gap to
+Urdu script is \tbd{c--d} points, all significant at $p<0.05$ (McNemar) \tbd{check
+\texttt{gaps\_and\_tests.csv}}.
+(2)~Roman Urdu is \tbd{below/above} Urdu script for \tbd{n/3} models.
+(3)~The gap \tbd{narrows/does not narrow} with model size: from \tbd{} points for \modelS{} to
+\tbd{} points for \modelL{}.
+(4)~Only \tbd{}\% of questions receive the same answer in all three versions
+(\texttt{consistency.csv}), so the models do not understand the content independently of its
+language.
+(5)~Parse failures are \tbd{below 1\%} for all models except \tbd{}.
+
+\subsection{Preliminary novelty results}
+\tbd{Keep only the interventions you ran; report numbers from \texttt{gaps\_and\_tests.csv}.}
+On \tbd{model}, translating Roman Urdu to English raises accuracy from \tbd{}\% to \tbd{}\%,
+recovering \tbd{}\% of the gap to English. Transliteration to Urdu script recovers \tbd{}\%. This
+\tbd{supports/contradicts} the hypothesis that the bottleneck is language rather than script.
+Few-shot prompting with 1/3/5 examples gives \tbd{}/\tbd{}/\tbd{}\%. The spelling-noise generator is
+implemented. At rates 0.1/0.3/0.5 it changes \tbd{}/\tbd{}/\tbd{}\% of Roman Urdu passage words (printed by \texttt{run.py}), and results
+will be reported in the final report.
+
+\subsection{Remaining work}
+For the final report, we will:
+(i)~run all interventions on all three models;
+(ii)~complete the noise and informal-English robustness curves;
+(iii)~add Hindi in both scripts as a comparison that separates training-data representation from
+script;
+(iv)~measure tokenizer fertility (tokens per word) and relate it to accuracy;
+(v)~manually categorize 40 items that are answered correctly in English but incorrectly in Roman Urdu.
+
+% ===========================================================================
+\begin{thebibliography}{6}
+\bibitem{dey} K.~Dey, P.~Tarannum, M.~A.~Hasan, I.~Razzak, and U.~Naseem, ``Better to ask in English:
+Evaluation of large language models on English, low-resource and cross-lingual settings,''
+\emph{arXiv:2410.13153}, 2024.
+\bibitem{belebele} L.~Bandarkar \emph{et al.}, ``The Belebele benchmark: A parallel reading
+comprehension dataset in 122 language variants,'' in \emph{Proc. ACL}, 2024.
+\bibitem{nllb} NLLB Team, ``No language left behind: Scaling human-centered machine translation,''
+\emph{arXiv:2207.04672}, 2022.
+\bibitem{mcnemar} Q.~McNemar, ``Note on the sampling error of the difference between correlated
+proportions or percentages,'' \emph{Psychometrika}, vol.~12, no.~2, pp.~153--157, 1947.
+\end{thebibliography}
+
+\end{document}

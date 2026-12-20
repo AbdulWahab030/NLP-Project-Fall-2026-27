@@ -1,0 +1,4 @@
+model,langs,n,same_answer,all_correct
+Qwen/Qwen2.5-3B-Instruct,en/ur/rur,300,0.25666666666666665,0.23333333333333334
+Qwen/Qwen2.5-7B-Instruct,en/ur/rur,300,0.35,0.34
+qwen/qwen3.8-27b,en/ur,300,0.8766666666666667,0.87
